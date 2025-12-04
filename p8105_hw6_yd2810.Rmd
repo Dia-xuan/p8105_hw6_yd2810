@@ -17,6 +17,9 @@ library(tidyverse)
 library(broom)
 library(purrr)
 library(here)
+library(skimr)
+library(p8105.datasets)
+library(rsample)
 ```
 
 ## Problem 1
@@ -105,5 +108,57 @@ Most cities show an adjusted OR (male vs female) above 1, meaning that male-vict
 library(p8105.datasets)
 data("weather_df")
 ```
+
+```{r}
+# check missing status
+skim(weather_df)
+```
+
+```{r}
+df <- weather_df %>% 
+  select(tmax, tmin, prcp) %>% 
+  drop_na()
+```
+
+```{r}
+one_fit <- function(dat) {
+  model <- lm(tmax ~ tmin + prcp, data = dat)
+  g   <- glance(model)$r.squared
+  co  <- tidy(model) |> filter(term %in% c("tmin", "prcp")) %>% 
+    select(term, estimate) %>%  pivot_wider(names_from = term, values_from = estimate)
+  tibble(r2 = g, beta_ratio = co$tmin / co$prcp)
+}
+
+set.seed(123)
+boots <- bootstraps(df, times = 5000)
+
+res <- boots %>%  
+  mutate(stats = map(splits, ~ one_fit(analysis(.x)))) %>% 
+  unnest(stats)
+
+# distribution plot
+res %>%  ggplot(aes(r2)) + geom_histogram(bins = 40)
+res %>%  ggplot(aes(beta_ratio)) + geom_histogram(bins = 40)
+
+# 95% CI
+ci_r2   <- quantile(res$r2, c(.025, .975))
+ci_beta <- quantile(res$beta_ratio, c(.025, .975))
+# ci_r2; ci_beta
+```
+
+$r^2$: the bootstrap distribution is unimodal and roughly normal, centered around 0.941. Its spread is narrow.
+
+$\beta_1/\beta_2$: The ratio distribution is unimodal but left-skewed, centered around -180 with a wide variability. Values are consistently negative.
+
+The 95% CI for $r^2$ is [`r signif(quantile(res$r2, c(.025,.975))[1],6)`, `r signif(quantile(res$r2, c(.025,.975))[2], 6)`].
+
+The 95% CI for $\beta_1/\beta_2$ is [`r signif(quantile(res$beta_ratio, c(.025,.975))[1], 6)`, `r signif(quantile(res$beta_ratio, c(.025,.975))[2], 6)`].
+
+## Problem 3
+
+```{r}
+birthweight <- read_csv(here("data", "birthweight.csv"))
+```
+
 
 
