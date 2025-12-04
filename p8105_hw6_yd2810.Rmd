@@ -1,0 +1,109 @@
+---
+title: "p8105_hw6_yd2810"
+author: "Yaxuan Deng"
+date: "`r Sys.Date()`"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(forcats)
+library(tidyverse)
+library(broom)
+library(purrr)
+library(here)
+```
+
+## Problem 1
+
+```{r}
+homicide_raw <- read_csv(here("data", "homicide-data.csv"))
+```
+```{r}
+data <- homicide_raw %>% 
+  mutate(
+    city_state = str_c(city,", ",state),
+    unsolved   = if_else(disposition %in% c("Closed without arrest", "Open/No arrest"),1,0),
+     victim_age = readr::parse_number(victim_age),
+    victim_sex = na_if(victim_sex, "Unknown")
+  ) %>% 
+  filter(
+    !(city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL")),
+    victim_race %in% c("White", "Black"),           
+  )
+# transform Unknown in age to `NA`
+```
+
+```{r}
+balt <- data %>% 
+  filter(city_state == "Baltimore, MD") %>% 
+  mutate(
+    victim_sex  = fct_relevel(victim_sex,  "Female"),
+    victim_race = fct_relevel(victim_race, "White")
+  ) %>% 
+  glm(unsolved ~ victim_age + victim_sex + victim_race, data = ., family = binomial())
+
+balt_or <- tidy(balt, conf.int = TRUE, exponentiate = TRUE) %>%
+  filter(term == "victim_sexMale") %>% 
+  select(term, estimate, conf.low, conf.high)
+
+```
+
+Now run glm for each of the cities in your dataset, and extract the adjusted odds ratio (and CI) for solving homicides comparing male victims to female victims. Do this within a “tidy” pipeline, making use of purrr::map, list columns, and unnest as necessary to create a dataframe with estimated ORs and CIs for each city.
+
+```{r}
+city_or <- data %>% 
+  mutate(
+    victim_sex  = fct_relevel(victim_sex,  "Female"),
+    victim_race = fct_relevel(victim_race, "White")
+  ) %>% 
+  group_by(city_state) %>% 
+  nest() %>% 
+  mutate(
+    fit = map(data, ~ glm(unsolved ~ victim_age + victim_sex + victim_race,
+                          data = .x, family = binomial())),
+    tidy = map(fit, ~ tidy(.x, conf.int = TRUE, exponentiate = TRUE))
+  ) %>% 
+  select(city_state, tidy) %>% 
+  unnest(tidy) %>% 
+  filter(term == "victim_sexMale") %>% 
+  transmute(
+    city_state,
+    or  = estimate,
+    lo  = conf.low,
+    hi  = conf.high
+  ) %>% 
+  arrange(desc(or))
+
+```
+
+```{r}
+plot_or <- city_or %>%
+  ungroup() %>%
+  mutate(city_state = forcats::fct_reorder(city_state, or, .desc = TRUE)) %>%
+  ggplot(aes(x = city_state, y = or)) +
+  geom_pointrange(aes(ymin = lo, ymax = hi), size = 0.3) +
+  geom_hline(yintercept = 1, linetype = 2, color = "grey50") +
+  coord_flip() +
+  labs(x = NULL, y = "Adjusted OR (Male vs Female)") +
+  theme_minimal(base_size = 12)
+
+plot_or
+
+```
+
+Most cities show an adjusted OR (male vs female) above 1, meaning that male-victim homicides are more likely to remain unsolved after adjusting for age and race. Point estimates range from below 1 to well above 3, and many confidence intervals are wide and often cross 1, indicating limited precision and city-specific uncertainty. Among all, New York has the highest OR while Albuquerque has the lowest.
+
+## Problem 2
+
+```{r}
+library(p8105.datasets)
+data("weather_df")
+```
+
+
