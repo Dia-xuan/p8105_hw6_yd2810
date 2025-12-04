@@ -20,6 +20,7 @@ library(here)
 library(skimr)
 library(p8105.datasets)
 library(rsample)
+library(modelr)
 ```
 
 ## Problem 1
@@ -159,6 +160,109 @@ The 95% CI for $\beta_1/\beta_2$ is [`r signif(quantile(res$beta_ratio, c(.025,.
 ```{r}
 birthweight <- read_csv(here("data", "birthweight.csv"))
 ```
+```{r}
+skim(birthweight)
+```
+There seems to be no missings.
+
+```{r}
+bw <- birthweight %>%
+  janitor::clean_names() %>%
+  mutate(
+    babysex = factor(babysex, levels = c(1,2), labels = c("male","female")),
+    frace   = factor(frace),
+    mrace   = factor(mrace),
+    malform = factor(malform, levels = c(0,1), labels = c("absent","present"))
+  )
+```
+
+### Model 1:
+
+```{r}
+mod <- lm(
+  bwt ~ blength + bhead + gaweeks + babysex + smoken + ppbmi + momage +
+         ppwt + wtgain + mrace + frace,
+  data = bw
+)
+summary(mod)
+```
+
+```{r}
+pdat <- bw %>%
+  add_predictions(mod) %>%
+  add_residuals(mod)
+
+ggplot(pdat, aes(x = pred, y = resid)) +
+  geom_hline(yintercept = 0, linetype = 2, color = "grey60") +
+  geom_point(alpha = 0.4, size = 1) +
+  labs(x = "Fitted (bwt, g)", y = "Residuals",
+       title = "Residuals vs Fitted for Model 1")
+
+```
+
+The residuals-vs-fitted plot shows heteroskedasticity and a few outliers at low fitted values. This suggests that the constant-variance assumption is weak.
+
+### Comparison models
+
+```{r}
+mod_A <- lm(bwt ~ blength + gaweeks, data = bw)
+
+mod_B <- lm(bwt ~ bhead * blength * babysex, data = bw)
+
+```
+
+### Cross-Validation
+
+```{r}
+set.seed(8105)
+cv <- crossv_mc(bw, n = 100)  
+
+fit_compare <- cv %>%
+  mutate(
+    fit_1 = map(train, ~ lm(bwt ~ blength + bhead + gaweeks + babysex +
+                                 smoken + ppbmi + momage + ppwt + wtgain +
+                                 mrace + frace,
+                              data = .x)),
+    fit_A   = map(train, ~ lm(bwt ~ blength + gaweeks, data = .x)),
+    fit_B   = map(train, ~ lm(bwt ~ bhead * blength * babysex, data = .x)),
+    rmse_1 = map2_dbl(fit_1, test, ~ rmse(.x, .y)),
+    rmse_A   = map2_dbl(fit_A,   test, ~ rmse(.x, .y)),
+    rmse_B   = map2_dbl(fit_B,   test, ~ rmse(.x, .y))
+  )
+
+fit_compare %>%
+  select(starts_with("rmse_")) %>%
+  pivot_longer(everything(), names_to = "model", values_to = "rmse") %>%
+  mutate(model = fct_recode(model,
+                            "Model_1" = "rmse_1",
+                            "Model_A (blength+gaweeks)" = "rmse_A",
+                            "Model_B (bhead*blength*babysex)" = "rmse_B")) %>%
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin(fill = "grey85") +
+  geom_boxplot(width = 0.2, outlier.alpha = 0.2) +
+  labs(x = NULL, y = "Test RMSE (g)", title = "Cross-validated prediction error") +
+  coord_flip()
+
+```
+
+According to visualization, Model 1 has the lowest RMSE, and its error distribution is tighter. Thus, I'd select model 1 as the preferred model.
+
+```{r}
+cv_summary <- fit_compare %>%
+  summarize(
+    mean_rmse_1 = mean(rmse_1),
+    mean_rmse_A   = mean(rmse_A),
+    mean_rmse_B   = mean(rmse_B)
+  )
+cv_summary
+
+```
+
+
+
+
+
+
 
 
 
